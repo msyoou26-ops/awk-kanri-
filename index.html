@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#040810">
-<title>AWK v5</title>
+<title>AWK v5.1</title>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap">
@@ -204,7 +204,7 @@ input,select,textarea,button{font-family:'Noto Sans JP',sans-serif}
   <div class="login-wrap">
     <div class="login-box">
       <div class="login-logo">AWK</div>
-      <div class="login-tag">Factory OS v5 · 現場工数管理</div>
+      <div class="login-tag">Factory OS v5.1 · 現場工数管理</div>
       <div style="font-size:9px;color:rgba(255,107,0,.5);letter-spacing:1px;display:flex;align-items:center;gap:5px;margin-bottom:16px"><span class="mi sm" style="font-size:11px">sensors</span>SYSTEM ONLINE</div>
       <div class="login-tabs">
         <button class="ltab on" id="ltab-boss" onclick="switchLoginTab('boss')">管理者</button>
@@ -587,7 +587,7 @@ function initFirebase(){
     db.ref("nippoLogs").on("value",s=>{nippoLogs=s.val()||{};onDataChange();});
     db.ref("workLogs").on("value",s=>{workLogs=s.val()||{};onDataChange();});
     db.ref("qcLogs").on("value",s=>{qcLogs=s.val()||{};onDataChange();});
-    db.ref("settings/templates").on("value",s=>{cloudTemplates=s.val()||{};});
+    db.ref("settings/templates").on("value",s=>{cloudTemplates=s.val()||{};renderTaskTemplatePicker();});
     db.ref("settings/bossPassword").on("value",s=>{const v=s.val();if(v){cloudBossPass=v;bossPassword=v;}});
   }catch(e){fallback();}
 }
@@ -644,7 +644,7 @@ function lossH(j){let t=0;const mids=(j.memberIds&&j.memberIds.length)?j.memberI
 function daysLeft(d){const t=new Date();t.setHours(0,0,0,0);return Math.ceil((new Date(d)-t)/86400000);}
 function isBoss(){return session.role==="boss";}
 function showToast(msg){const t=document.getElementById("toast");t.textContent=msg;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2400);}
-function getTpls(key){const c=cloudTemplates[key];if(c&&typeof c==="object")return Object.values(c);return[];}
+function getTpls(key){const c=cloudTemplates[key]||(!fbReady&&key==="taskTpl"?JSON.parse(localStorage.getItem("awk_task_templates")||"{}"):null);if(c&&typeof c==="object")return Object.values(c);return[];}
 function openModal(id){document.getElementById(id).classList.add("open");}
 function closeModal(id){document.getElementById(id).classList.remove("open");document.getElementById(id).onclick=null;}
 function onDataChange(){
@@ -1375,6 +1375,7 @@ function renderWorkerJobDetail(){
 
 // ===== 作業入力（管理者・作業者共通ロジック） =====
 function renderBossInput(){
+  const other=document.getElementById("workerInputContent");other.innerHTML="";other.dataset.builtFor="";
   const mid=getIWId();
   const badge=document.getElementById("bossInputWorkerBadge");
   const content=document.getElementById("bossInputContent");
@@ -1395,6 +1396,7 @@ function renderBossInput(){
   renderZBatch();
 }
 function renderWorkerInput(){
+  const other=document.getElementById("bossInputContent");other.innerHTML="";other.dataset.builtFor="";
   const mid=session.memberId;
   const content=document.getElementById("workerInputContent");
   if(content.dataset.builtFor!==String(mid)){
@@ -1456,23 +1458,8 @@ function buildInputUI(mid){
       <span class="step-num">2</span><span style="font-size:13px;font-weight:700">工程</span>
       <button class="btn-ghost" onclick="addNewTask()" style="margin-left:auto;font-size:11px"><span class="mi sm">add</span>追加</button>
     </div>
+    <div id="taskTemplatePicker"></div>
     <div id="inputTaskList"><div style="text-align:center;padding:10px;font-size:12px;color:var(--muted)">まず上で案件を選んでください</div></div>
-  </div>
-
-  <!-- STEP 3: 時間（ステッパーのみ・シンプル） -->
-  <div class="in-panel">
-    <div class="in-panel-hdr"><span class="step-num">3</span><span style="font-size:13px;font-weight:700">作業時間</span></div>
-    <div style="display:flex;align-items:center;gap:10px">
-      <button class="h-step-btn" onclick="changeInputHour(-0.5)"><span class="mi sm">remove</span></button>
-      <input class="h-val" id="inputHour" type="number" min="0.5" step="0.5" value="1" inputmode="decimal">
-      <span style="font-size:13px;color:var(--dim);font-weight:600">h</span>
-      <button class="h-step-btn" onclick="changeInputHour(0.5)"><span class="mi sm">add</span></button>
-    </div>
-  </div>
-
-  <!-- 保存ボタン -->
-  <div style="display:flex;gap:7px;margin-bottom:16px">
-    <button class="btn-primary" style="flex:1;font-size:14px" onclick="saveInput()"><span class="mi sm">save</span>保存する</button>
   </div>
 
   <!-- 残業入力（本工程の入力とは別枠） -->
@@ -1525,7 +1512,9 @@ function selectInputJob(jid){
 }
 function renderInputTasks(){
   const el=document.getElementById("inputTaskList");if(!el)return;
+  const old=el.querySelector("#inputHour");if(old)inputState.hour=old.value;
   const j=jobs[inputState.jobId];
+  renderTaskTemplatePicker();
   if(!j){el.innerHTML=`<div style="text-align:center;padding:10px;font-size:12px;color:var(--muted)">まず上で案件を選んでください</div>`;return;}
   const mid=getIWId();
   const tasks=mid?((j.memberTasks&&j.memberTasks[mid])||[]):[];
@@ -1538,24 +1527,39 @@ function renderInputTasks(){
       <button onclick="event.stopPropagation();cycleTaskStatus('${t.id}')" style="font-size:9px;padding:2px 6px;border-radius:5px;border:1px solid ${t.status==="done"?"var(--green)":t.status==="ongoing"?"var(--amber)":"var(--gb2)"};background:transparent;color:${t.status==="done"?"var(--green)":t.status==="ongoing"?"var(--amber)":"var(--dim)"};cursor:pointer;flex-shrink:0;font-family:'Noto Sans JP',sans-serif">${t.status==="done"?"完了":t.status==="ongoing"?"進行中":"未着手"}</button>
       <button onclick="event.stopPropagation();deleteTask('${t.id}')" style="font-size:12px;padding:3px;border-radius:5px;border:none;background:transparent;color:var(--dim);cursor:pointer;flex-shrink:0;display:flex"><span class="mi sm">close</span></button>
       ${sel?`<span class="mi sm" style="color:var(--orange)">check_circle</span>`:""}
-    </div>`;}).join("");
+    </div>${sel?`<div id="inlineHours" style="padding:10px;border:1px solid var(--ob);border-radius:9px;margin-bottom:8px"><div style="font-size:12px;margin-bottom:8px">今回の作業時間</div><div style="display:flex;align-items:center;gap:10px">
+      <button class="h-step-btn" onclick="changeInputHour(-0.5)"><span class="mi sm">remove</span></button>
+      <input class="h-val" id="inputHour" type="number" min="0.5" step="0.5" value="${esc(String(inputState.hour ?? 1))}" inputmode="decimal">
+      <span style="font-size:13px;color:var(--dim);font-weight:600">h</span>
+      <button class="h-step-btn" onclick="changeInputHour(0.5)"><span class="mi sm">add</span></button>
+    </div>
+  <button class="btn-primary" style="margin-top:8px" onclick="saveInput()">工数を保存する</button></div>`:""}`;}).join("");
 }
-function selectInputTask(tid){inputState.taskId=tid;renderInputTasks();}
-async function addNewTask(){
+function selectInputTask(tid){if(inputState.taskId===tid)return;const old=document.getElementById("inputHour");if(old)old.value="1";inputState.hour=1;inputState.taskId=tid;renderInputTasks();}
+function renderTaskTemplatePicker(){
+  const el=document.getElementById("taskTemplatePicker");if(!el)return;
+  const j=jobs[inputState.jobId];if(!j){el.innerHTML="";return;}
+  const names=getTpls("taskTpl");
+  el.innerHTML=`<div style="display:flex;gap:6px;margin-bottom:8px"><select id="taskTemplateSelect" class="f-input" aria-label="工程テンプレート"><option value="">工程テンプレートを選択</option>${names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join("")}</select><button class="btn" onclick="addTemplateTask()">追加</button></div><button class="btn" style="margin-bottom:8px" onclick="saveSelectedTaskTemplate()">選択中の工程をテンプレート保存</button>`;
+}
+async function addTemplateTask(){const n=document.getElementById("taskTemplateSelect")?.value;if(!n){showToast("テンプレートを選択してください");return;}await addNewTask(n);}
+async function saveSelectedTaskTemplate(){const j=jobs[inputState.jobId];const t=j?.memberTasks?.[getIWId()]?.find(t=>t.id===inputState.taskId);const n=t?.name?.trim();if(!n){showToast("名前のある工程を選択してください");return;}const names=getTpls("taskTpl");if(names.includes(n)){showToast("登録済みです");return;}const obj=Object.assign({},[...names,n]);try{await dbSet("settings/templates/taskTpl",obj);cloudTemplates.taskTpl=obj;if(!fbReady)localStorage.setItem("awk_task_templates",JSON.stringify(obj));renderTaskTemplatePicker();showToast("テンプレートを保存しました");}catch(e){showToast("保存できませんでした");}}
+async function addNewTask(name=""){
   const j=jobs[inputState.jobId];if(!j)return;
   const mid=getIWId();if(!mid){showToast("作業者を選んでください");return;}
   const mt=(j.memberTasks&&j.memberTasks[mid])||[];
   const newId=uid();
-  const updated=[...mt,{id:newId,name:"",actual:0,lossH:0,status:"planned"}];
+  const updated=[...mt,{id:newId,name,actual:0,lossH:0,status:"planned"}];
   await dbSet(`jobs/${inputState.jobId}/memberTasks/${mid}`,updated);
   if(!j.memberTasks)j.memberTasks={};
   j.memberTasks[mid]=updated;
+  inputState.taskId=newId;inputState.hour=1;const prev=document.getElementById("inputHour");if(prev)prev.value="1";
   renderInputTasks();
   showToast("✅ 工程を追加しました");
   // 追加した工程が画面内に見えるようにスクロール＆フォーカス
   setTimeout(()=>{
     const row=document.querySelector(`[data-task-id="${newId}"]`);
-    if(row){row.scrollIntoView({behavior:"smooth",block:"center"});const inp=row.querySelector("input");if(inp)inp.focus();}
+    if(row){row.scrollIntoView({behavior:"smooth",block:"center"});const inp=row.querySelector("input");if(inp&&!name)inp.focus();}
   },80);
 }
 async function deleteTask(tid){
@@ -1611,7 +1615,7 @@ async function saveInput(){
   const jobLabel=`${j.orderNo?j.orderNo+" / ":""}${j.name}`;
   await dbPush("nippoLogs",{memberId:mid,memberName:m?.name||"",date:getInputDate(),type:"progress",jobId:inputState.jobId,jobName:jobLabel,taskName,hours,loss:false,lossCauses:[],overtime:0,memo:"",savedAt:Date.now()});
   showToast(`✅ ${hours}h 保存しました`);
-  document.getElementById("inputHour").value="1";
+  inputState.hour=1;const hourEl=document.getElementById("inputHour");if(hourEl)hourEl.value="1";
   document.querySelectorAll(".h-btn").forEach(b=>b.classList.remove("on"));
   renderInputTasks();
 }
