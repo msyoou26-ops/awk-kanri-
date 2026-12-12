@@ -339,6 +339,7 @@ input,select,textarea,button{font-family:'Noto Sans JP',sans-serif}
     <div class="card" style="margin-bottom:10px"><div style="font-size:12px;font-weight:700;margin-bottom:10px;display:flex;align-items:center;gap:6px"><span class="mi sm">work</span>案件名テンプレ</div><div id="jobNameList"></div><div style="display:flex;gap:7px;margin-top:8px"><input type="text" id="jobNameInput" class="f-input" placeholder="例: 消防指揮車" style="flex:1"><button class="btn" onclick="addTemplate('jobName')">追加</button></div></div>
     <div class="card" style="margin-bottom:10px"><div style="font-size:12px;font-weight:700;margin-bottom:10px;display:flex;align-items:center;gap:6px"><span class="mi sm">directions_car</span>車種テンプレ</div><div id="carTypeList"></div><div style="display:flex;gap:7px;margin-top:8px"><input type="text" id="carTypeInput" class="f-input" placeholder="例: キャラバン" style="flex:1"><button class="btn" onclick="addTemplate('carType')">追加</button></div></div>
     <div class="card" style="margin-bottom:10px"><div style="font-size:12px;font-weight:700;margin-bottom:10px;display:flex;align-items:center;gap:6px"><span class="mi sm">build</span>工程テンプレ</div><div id="taskTplList"></div><div style="display:flex;gap:7px;margin-top:8px"><input type="text" id="taskTplInput" class="f-input" placeholder="例: 電装配線" style="flex:1"><button class="btn" onclick="addTemplate('taskTpl')">追加</button></div></div>
+    <div class="card" style="margin-bottom:10px"><strong>架装別工程テンプレート</strong><div id="buildTplList" style="margin:8px 0"></div><input id="buildTplName" class="f-input" placeholder="架装名（例：救急車）"><textarea id="buildTplLines" class="f-input" rows="7" style="margin-top:8px" placeholder="工程名を1行ずつ貼り付け"></textarea><div style="display:flex;gap:8px;margin-top:8px"><button class="btn" onclick="saveBuildTpl()">一括保存</button><button class="btn" onclick="clearBuildTpl()">新規作成</button></div></div>
     <div class="card"><div style="font-size:12px;font-weight:700;margin-bottom:10px;display:flex;align-items:center;gap:6px"><span class="mi sm">lock</span>管理者パスワード変更</div><div style="display:flex;gap:7px"><input type="password" id="newPass" class="f-input" placeholder="新しいパスワード" style="flex:1"><button class="btn" onclick="changePassword()">変更</button></div></div>
   </div>
   <div class="bnav-wrap">
@@ -472,6 +473,7 @@ input,select,textarea,button{font-family:'Noto Sans JP',sans-serif}
       <div class="field"><label>完成予定日</label><input type="date" id="fEnd" class="f-input"></div>
     </div>
     <div class="field"><label>見積工数（h）</label><input type="number" id="fPlan" class="f-input" min="0" step="0.5" placeholder="例: 120"></div>
+    <div class="field" id="buildJobPanel"><label>架装別工程テンプレート</label><select id="buildJobSelect" class="f-input" onchange="loadBuildJob()"></select><div id="buildJobTasks"></div><div style="display:flex;gap:6px;margin-top:6px"><input id="buildJobExtra" class="f-input" placeholder="追加工程"><button class="btn" onclick="addBuildExtra()">追加</button></div><label>工程の登録先</label><select id="buildJobMember" class="f-input"></select></div>
     <div class="field"><label>担当者</label><div id="fMemberChips" style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px"></div></div>
     <div class="field" style="display:flex;gap:8px">
       <div style="flex:1"><label>主担当（車担当・見積70%）</label><select id="fPrimary" class="f-input"></select></div>
@@ -1947,6 +1949,7 @@ function openJobModal(jid){
   const memOpts=`<option value="">未設定</option>`+membersArr().map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join("");
   document.getElementById("fPrimary").innerHTML=memOpts;document.getElementById("fPrimary").value=j?.primaryMemberId||"";
   document.getElementById("fDenki").innerHTML=memOpts;document.getElementById("fDenki").value=j?.denkiMemberId||"";
+  initBuildJob(jid,memOpts);
   openModal("jobModal");
   document.getElementById("jobModal").onclick=e=>{if(e.target===document.getElementById("jobModal"))closeModal("jobModal");};
 }
@@ -1967,9 +1970,11 @@ async function saveJob(){
   // 主担当・電装担当に選んだ人は担当者リストにも自動で含める
   [primaryMemberId,denkiMemberId].forEach(id=>{if(id&&!memberIds.includes(id))memberIds.push(id);});
   const data={name,orderNo:document.getElementById("fOrd").value.trim(),carType,userName:document.getElementById("fUser").value.trim(),start:document.getElementById("fStart").value,end:document.getElementById("fEnd").value,planH:parseFloat(document.getElementById("fPlan").value)||0,memberIds,primaryMemberId,denkiMemberId,status:editJobId?jobs[editJobId]?.status:"ongoing",updatedAt:Date.now()};
+  if(!editJobId){const selected=buildJobRows.filter(r=>r.checked);if(selected.length){const mid=document.getElementById("buildJobMember").value||primaryMemberId;if(!mid){showToast("工程の登録先を選択してください");return;}if(!memberIds.includes(mid))memberIds.push(mid);data.memberTasks={[mid]:selected.map(r=>({id:uid(),name:r.name,actual:0,lossH:0,status:"planned"}))};}}
   const id=editJobId||uid();
-  await dbSet("jobs/"+id,{...(editJobId?jobs[editJobId]:{}), ...data});
-  if(!fbReady)jobs[id]={...data,id};
+  const payload={...(editJobId?jobs[editJobId]:{}),...data};
+  try{await dbSet("jobs/"+id,payload);}catch(e){showToast("保存できませんでした");return;}
+  if(!fbReady)jobs[id]={...payload,id};
   closeModal("jobModal");showToast(editJobId?"✅ 更新しました":"✅ 案件を追加しました");if(!fbReady)onDataChange();
 }
 async function advanceJobStatus(jid){
@@ -2055,6 +2060,7 @@ async function deleteMember(mid){confirmAction("作業者を削除しますか�
 
 // ===== 設定 =====
 function renderSettings(){
+  renderBuildTpls();
   ["jobName","carType","taskTpl"].forEach(key=>{const el=document.getElementById(key+"List");if(!el)return;const tpls=getTpls(key);el.innerHTML=tpls.map(t=>`<span class="tag">${esc(t)}<button onclick="removeTemplate('${key}','${t}')"><span class="mi sm">close</span></button></span>`).join("")||`<span style="font-size:11px;color:var(--muted)">まだありません</span>`;});
 }
 async function addTemplate(key){const el=document.getElementById(key+"Input");if(!el)return;const v=el.value.trim();if(!v)return;const tpls=getTpls(key);if(tpls.includes(v)){showToast("すでに登録されています");return;}tpls.push(v);const obj={};tpls.forEach((t,i)=>{obj[i]=t;});await dbSet("settings/templates/"+key,obj);if(!fbReady){if(!cloudTemplates[key])cloudTemplates[key]={};cloudTemplates[key][Object.keys(cloudTemplates[key]||{}).length]=v;}el.value="";renderSettings();showToast("✅ 追加しました");}
@@ -2072,6 +2078,18 @@ function confirmAction(title,msg,cb,okLabel,okDanger){
   openModal("confirmModal");
   document.getElementById("confirmModal").onclick=e=>{if(e.target===document.getElementById("confirmModal"))closeModal("confirmModal");};
 }
+
+
+let buildEditId=null,buildJobRows=[];
+function buildTpls(){if(fbReady)return cloudTemplates.buildTpl||{};try{return JSON.parse(localStorage.getItem("awk_build_tpl")||"{}");}catch(e){return {};}}
+async function writeBuildTpls(obj){if(fbReady)await dbSet("settings/templates/buildTpl",obj);else localStorage.setItem("awk_build_tpl",JSON.stringify(obj));cloudTemplates.buildTpl=obj;renderBuildTpls();}
+function clearBuildTpl(){buildEditId=null;document.getElementById("buildTplName").value="";document.getElementById("buildTplLines").value="";}
+function renderBuildTpls(){const el=document.getElementById("buildTplList");if(!el)return;el.replaceChildren();for(const [id,t] of Object.entries(buildTpls())){const row=document.createElement("div");row.style.cssText="display:flex;gap:6px;align-items:center;margin:6px 0";const label=document.createElement("span");label.style.flex="1";label.textContent=t.name+"（"+Object.values(t.tasks||{}).length+"工程）";row.append(label);for(const [name,fn] of [["編集",()=>{buildEditId=id;document.getElementById("buildTplName").value=t.name;document.getElementById("buildTplLines").value=Object.values(t.tasks||{}).join("\n");}],["削除",()=>confirmAction("テンプレートを削除しますか？","登録済み案件には影響しません。",async()=>{try{const obj={...buildTpls()};delete obj[id];await writeBuildTpls(obj);clearBuildTpl();}catch(e){showToast("削除できませんでした");}})]]){const b=document.createElement("button");b.className="btn";b.textContent=name;b.onclick=fn;row.append(b);}el.append(row);}}
+async function saveBuildTpl(){const name=document.getElementById("buildTplName").value.trim();const tasks=[...new Set(document.getElementById("buildTplLines").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))];if(!name||!tasks.length){showToast("架装名と工程を入力してください");return;}const obj={...buildTpls()};if(Object.entries(obj).some(([id,t])=>id!==buildEditId&&t.name===name)){showToast("同名のテンプレートがあります");return;}obj[buildEditId||uid()]={name,tasks};try{await writeBuildTpls(obj);clearBuildTpl();showToast("テンプレートを保存しました");}catch(e){showToast("保存できませんでした");}}
+function initBuildJob(jid,memOpts){document.getElementById("buildJobPanel").style.display=jid?"none":"block";buildJobRows=[];const sel=document.getElementById("buildJobSelect");sel.replaceChildren(new Option("使用しない",""));for(const [id,t] of Object.entries(buildTpls()))sel.add(new Option(t.name,id));document.getElementById("buildJobMember").innerHTML=memOpts;document.getElementById("buildJobMember").options[0].textContent="主担当に登録";document.getElementById("buildJobExtra").value="";renderBuildJob();}
+function loadBuildJob(){const t=buildTpls()[document.getElementById("buildJobSelect").value];buildJobRows=Object.values(t?.tasks||{}).map(name=>({name,checked:true}));renderBuildJob();}
+function addBuildExtra(){const el=document.getElementById("buildJobExtra");const name=el.value.trim();if(!name)return;if(buildJobRows.some(r=>r.name===name)){showToast("登録済みの工程です");return;}buildJobRows.push({name,checked:true});el.value="";renderBuildJob();}
+function renderBuildJob(){const el=document.getElementById("buildJobTasks");el.replaceChildren();const count=document.createElement("div");count.style.cssText="font-size:12px;margin:8px 0";count.textContent=buildJobRows.filter(r=>r.checked).length+"工程を登録予定";el.append(count);for(const r of buildJobRows){const label=document.createElement("label");label.style.cssText="display:flex;align-items:center;gap:8px;padding:6px 0";const cb=document.createElement("input");cb.type="checkbox";cb.checked=r.checked;cb.onchange=()=>{r.checked=cb.checked;count.textContent=buildJobRows.filter(x=>x.checked).length+"工程を登録予定";};label.append(cb,document.createTextNode(r.name));el.append(label);}}
 
 initFirebase();
 </script>
